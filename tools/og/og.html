@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="UTF-8" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 1200px; height: 630px; }
+  body {
+    font-family: "Rubik", sans-serif;
+    color: #2b2620;
+    /* mirror of the original diagonal warm gradient (now lighter toward the right) */
+    background: linear-gradient(115deg, #ece7da 0%, #f4f1ea 45%, #f7f4ee 100%);
+    position: relative;
+    overflow: hidden;
+  }
+  /* full-width gold top bar */
+  .topbar {
+    position: absolute; top: 0; left: 0; right: 0; height: 14px;
+    background: linear-gradient(90deg, #b45309, #d4a017 50%, #b7791f);
+  }
+
+  /* ---- timeline on the RIGHT ---- */
+  .timeline { position: absolute; top: 0; right: 0; width: 360px; height: 630px; }
+  .spine {
+    position: absolute; right: 120px; top: 125px; bottom: 110px;
+    width: 3px; background: #d8cdb4; border-radius: 2px;
+  }
+  .node { position: absolute; right: 120px; height: 18px; display: flex;
+          align-items: center; flex-direction: row; }
+  /* dot sits ON the spine; bar extends to the LEFT */
+  .dot { width: 18px; height: 18px; border-radius: 50%;
+         background: #c8920f; transform: translateX(50%);
+         box-shadow: 0 0 0 4px rgba(200,146,15,.14); z-index: 2; }
+  .bar { height: 13px; border-radius: 7px; margin-right: 2px; }
+
+  /* ---- text block on the LEFT (RTL, hugging the left edge) ---- */
+  .text { position: absolute; left: 64px; right: 326px; top: 198px; text-align: right; }
+  h1 { font-size: 68px; font-weight: 800; line-height: 1.04; letter-spacing: -1px; white-space: nowrap; }
+  .sub { margin-top: 26px; font-size: 31px; font-weight: 600; color: #3a342c; }
+  .tag { margin-top: 16px; font-size: 25px; font-weight: 400; color: #6b6253; }
+  .url { position: absolute; left: 96px; bottom: 92px; font-size: 28px;
+         font-weight: 700; color: #b45309; direction: ltr; text-align: left; }
+</style>
+</head>
+<body>
+  <div class="topbar"></div>
+
+  <div class="timeline">
+    <div class="spine"></div>
+    <div class="node" style="top:155px;"><span class="dot"></span><span class="bar" style="width:112px;background:#8b7cc4;"></span></div>
+    <div class="node" style="top:233px;"><span class="dot"></span><span class="bar" style="width:140px;background:#3aa99a;"></span></div>
+    <div class="node" style="top:311px;"><span class="dot"></span><span class="bar" style="width:96px;background:#8b7cc4;"></span></div>
+    <div class="node" style="top:389px;"><span class="dot"></span><span class="bar" style="width:132px;background:#3aa99a;"></span></div>
+    <div class="node" style="top:467px;"><span class="dot"></span><span class="bar" style="width:110px;background:#8b7cc4;"></span></div>
+  </div>
+
+  <div class="text">
+    <h1>ציר הזמן של חכמי ישראל</h1>
+    <div class="sub">תנאים · אמוראים · גאונים · ראשונים · אחרונים</div>
+    <div class="tag">חיבוריהם ואירועי העולם — ציר זמן אינטראקטיבי</div>
+  </div>
+  <div class="url">yossizahn.github.io/timeline</div>
+</body>
+</html>
