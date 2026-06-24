@@ -405,6 +405,16 @@ body.col-resizing { cursor: col-resize; user-select: none; }
 .map-body svg { width: 100%; height: auto; display: block; border-radius: 8px; }
 .map-hint { text-align: center; color: var(--muted); font-size: 11px; margin-top: 4px; }
 
+/* New World landmass, drawn only while the map is in wide (off-frame) mode */
+#map-newworld .nw-land {
+  fill: var(--land); stroke: var(--land-edge); stroke-width: .6; stroke-linejoin: round;
+}
+#map-newworld .nw-label {
+  font-family: "Rubik", sans-serif; font-size: 8px; font-weight: 700;
+  fill: var(--muted); paint-order: stroke; stroke: var(--sea); stroke-width: 2px;
+  stroke-linejoin: round;
+}
+
 /* era political borders, shown while hovering a sage */
 #map-borders { pointer-events: none; }
 #map-borders .bder {

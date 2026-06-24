@@ -31,6 +31,10 @@ Live at <https://yossizahn.github.io/timeline/>.
   and position persist in `localStorage` (`mapWidth`, `mapPos`).
 - Hovering a sage drops an **exact city pin** (PLACES gazetteer) with an approximate ring + move
   arrow, and paints the **era political-border overlay** for that figure's date.
+- Hovering a sage from an **off-frame region** (`off:true`, e.g. USA) widens the SVG `viewBox`
+  into a landscape rectangle (`setMapWide`) and draws a **simplified North America** (`NA`, derived
+  from lon/lat via the map projection, fitted to the left) so the pin lands on a real coastline;
+  it reverts to the square `285×252` default on leave or for any in-frame figure.
 - Map labels follow the **UI language** (Hebrew/English); the toggle persists in `localStorage` (`lang`).
 
 ## Data model (`data.js`)

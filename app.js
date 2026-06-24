@@ -664,6 +664,58 @@ function projectPlace(p) {
   if (p.off) return { x: p.mx, y: p.my, off: true };
   return { x: MAP_K * p.lon + 55.18, y: 359.9 - 6 * p.lat };
 }
+
+// ---------- New World (off-frame) wide mode ----------
+// The base map is a regional projection (Mediterranean → Bavel), so the New
+// World falls far off its left edge — by default a sage there is just a clipped
+// "«" dot. When such a figure is hovered we widen the SVG viewBox into a
+// landscape rectangle and draw a simplified North America on the left, so his
+// location reads on a real coastline. Everything reverts to the square default
+// the moment a non-off figure is hovered or the pointer leaves.
+const MAP_VB_SQUARE = "0 0 285 252";
+const MAP_VB_WIDE = "-250 0 535 252";
+const isOffRegion = (f) => !!(REGIONS[f.region] && REGIONS[f.region].off);
+
+// Simplified North America outline (lon/lat, clockwise from the NW coast). It is
+// projected with the map's own transform and then scaled/translated into a box
+// on the left of the wide viewBox — the Atlantic is compressed so the panel
+// stays a sensible rectangle. The New York vertex is kept for placing the pin.
+const NA_LONLAT = [
+  [-125, 49], [-123, 40], [-119, 34], [-114, 31], [-110, 24], [-104, 19],
+  [-96, 16], [-92, 18], [-90, 29], [-84, 30], [-82, 27], [-80, 25],
+  [-81, 32], [-76, 36], [-74, 40.7], [-71, 42], [-67, 45], [-60, 47],
+  [-64, 50], [-80, 52], [-100, 50], [-118, 50],
+];
+const NA_NY_INDEX = 14;                  // [-74, 40.7] — New York City
+const NA = (() => {
+  const proj = NA_LONLAT.map(([lon, lat]) => [MAP_K * lon + 55.18, 359.9 - 6 * lat]);
+  const xs = proj.map((p) => p[0]), ys = proj.map((p) => p[1]);
+  const minX = Math.min(...xs), maxX = Math.max(...xs);
+  const minY = Math.min(...ys), maxY = Math.max(...ys);
+  const tx0 = -238, tx1 = -92, ty0 = 56, ty1 = 210;     // target box (viewBox space)
+  const s = Math.min((tx1 - tx0) / (maxX - minX), (ty1 - ty0) / (maxY - minY));
+  const ox = tx0 + ((tx1 - tx0) - s * (maxX - minX)) / 2 - s * minX;
+  const oy = ty0 + ((ty1 - ty0) - s * (maxY - minY)) / 2 - s * minY;
+  const pts = proj.map(([x, y]) => [s * x + ox, s * y + oy]);
+  const d = pts.map((p, i) => `${i ? "L" : "M"}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join("") + "Z";
+  return { d, ny: { x: pts[NA_NY_INDEX][0], y: pts[NA_NY_INDEX][1] } };
+})();
+
+let mapWide = false;
+function setMapWide(on) {
+  if (on === mapWide) return;
+  mapWide = on;
+  const svg = document.getElementById("map-svg");
+  const nw = document.getElementById("map-newworld");
+  if (!svg || !nw) return;
+  svg.setAttribute("viewBox", on ? MAP_VB_WIDE : MAP_VB_SQUARE);
+  svg.classList.toggle("wide", on);
+  nw.innerHTML = on
+    ? `<path class="nw-land" d="${NA.d}"/>` +
+      `<text class="nw-label" x="${(NA.ny.x - 64).toFixed(1)}" y="${(NA.ny.y + 30).toFixed(1)}" ` +
+      `text-anchor="middle">${isRTL() ? "צפון אמריקה" : "North America"}</text>`
+    : "";
+}
 // Resolve one `place` token ("city, region (aside)") to a gazetteer entry plus
 // the name we actually matched on (for the on-map label).
 function resolvePlace(token) {
@@ -732,8 +784,12 @@ function pinLabel(p, isDest, color) {
   return s;
 }
 function showPin(f) {
-  const pts = figurePoints(f);
+  const wide = isOffRegion(f);
+  setMapWide(wide);
+  let pts = figurePoints(f);
   if (!pts.length) return;
+  // off-frame points (the clipped New-World edge dot) land on the drawn coast
+  if (wide) pts = pts.map((p) => p.off ? { ...p, x: NA.ny.x, y: NA.ny.y, off: false } : p);
   const color = (REGIONS[f.region] && REGIONS[f.region].color) || "#444";
   const dest = pts[pts.length - 1];
   let svg = "";
@@ -755,6 +811,7 @@ function showPin(f) {
 function hidePin() {
   document.getElementById("map-pin").innerHTML = "";
   document.getElementById("map-svg").classList.remove("pinned");
+  setMapWide(false);
 }
 
 // gutter width is user-resizable (drag handle on the rail's inner edge); persisted.
