@@ -20,6 +20,9 @@ let lang = savedLang === "en" || savedLang === "he" ? savedLang : /^(he|iw)/.tes
 const savedMode = localStorage.getItem("yearMode");
 let mode = savedMode === "heb" || savedMode === "sec" ? savedMode : lang === "he" ? "heb" : "sec";
 const selRegions = new Set(); // active region (country) filters; empty = show all
+const selEventTypes = new Set(); // active event-type filters (world/jewish/shift); empty = show all
+const eventType = (evt) => evt.shift ? "shift" : evt.j ? "jewish" : "world";
+const eventTypeShown = (evt) => !selEventTypes.size || selEventTypes.has(eventType(evt));
 
 // ---------- UI strings (RTL Hebrew / LTR English) ----------
 const I18N = {
@@ -174,6 +177,13 @@ function gematria(num) {
 
 function fmtYear(ce) { return mode === "sec" ? String(ce) : gematria(ce + HEB_OFFSET); }
 function fmtRange(b, d) { return `${fmtYear(b)}–${fmtYear(d)}`; }
+// total years lived (death − birth), labelled in the UI language; "" if unknown
+function fmtLifespan(f) {
+  const n = f.died - f.born;
+  if (!(n > 0)) return "";
+  const c = f.circa ? "~" : "";
+  return isRTL() ? `${c}${n} ${n === 1 ? "שנה" : "שנים"}` : `${c}${n} ${n === 1 ? "yr" : "yrs"}`;
+}
 
 // ---------- global lane packing ----------
 // All figures share one field of lanes (eras barely overlap in time, so this
@@ -278,7 +288,7 @@ function figureTip(f) {
   return `<h4>${primary}</h4>
     <div class="en">${secondary}</div>
     <div>${f.note}</div>
-    <div class="meta">${fmtRange(f.born, f.died)}${f.circa ? " (" + t("approx") + ")" : ""} · ${icon("map-pin", "ic-pin")}${f.place}</div>
+    <div class="meta">${fmtRange(f.born, f.died)}${f.circa ? " (" + t("approx") + ")" : ""}${fmtLifespan(f) ? " · " + fmtLifespan(f) : ""} · ${icon("map-pin", "ic-pin")}${f.place}</div>
     <div class="region-tip"><i style="background:${r.color}"></i>${region}</div>
     <div class="books">${books}</div>
     <div class="go">${icon("arrow-up-right", "ic-go")}${t("wikiGo")}</div>`;
@@ -340,7 +350,8 @@ function buildCols() {
     bar.style.width = LANE_W - LANE_GAP + "px";
     bar.innerHTML =
       `<span class="name">${isRTL() ? f.he : f.en}</span>` +
-      `<span class="yrs">${fmtRange(f.born, f.died)}</span>` +
+      `<span class="yrs">${fmtRange(f.born, f.died)}` +
+        `${fmtLifespan(f) ? `<span class="age">${fmtLifespan(f)}</span>` : ""}</span>` +
       `<span class="region"><i style="background:${r.color}"></i>${isRTL() ? r.he : r.en}</span>`;
     bar.title = t("barOpen");
     bar.addEventListener("mousemove", (e) => showTip(figureTip(f), e));
@@ -438,9 +449,7 @@ function chooseMatch(i) {
   if (hiddenByEra || hiddenByRegion) { buildCols(); syncLegend(); }
   const bar = document.querySelector(`.bar[data-fig="${m.f._idx}"]`);
   if (bar) {
-    // bring it into view on BOTH axes — a far-lane bar would be off-screen
-    // horizontally if we only scrolled vertically (scrollIntoView also gets RTL right)
-    bar.scrollIntoView({ behavior: "smooth", block: "center", inline: "center" });
+    revealBar(bar);
     clearHighlight();
     bar.classList.add("search-hit");
     void bar.offsetWidth;        // restart the pulse animation
@@ -448,6 +457,63 @@ function chooseMatch(i) {
   }
   searchBox.value = isRTL() ? m.f.he : m.f.en;
   closeMenu();
+}
+
+// Scroll a searched bar into a spot that is BOTH fully inside the chart viewport
+// AND clear of the floating map panel. Default is centered; when the map covers
+// the chart we drop the bar into the first clear band that can hold it whole —
+// above the map, then below, then to its right, then its left — so it never
+// spills off the page. Positions are computed and applied with scrollTo on
+// absolute targets derived from the current scroll, which is RTL-safe.
+function revealBar(bar) {
+  const wrap = chartWrap;
+  const wr = wrap.getBoundingClientRect();
+  const br = bar.getBoundingClientRect();
+  const sx = wrap.scrollLeft, sy = wrap.scrollTop;
+  const bw = br.width, bh = br.height, M = 16;
+  // bar position within the scroll content (independent of the current scroll)
+  const bx = br.left - wr.left + sx, by = br.top - wr.top + sy;
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+  // desired bar position within the viewport (relative to its top-left)
+  let tvx = (wr.width - bw) / 2, tvy = (wr.height - bh) / 2;   // centered by default
+  const mr = mapRectInView(wr);
+  if (mr) {
+    const fit = (room, size) => room >= size + 2 * M;
+    if (fit(mr.top, bh))                              // band above the map
+      tvy = Math.min(tvy, mr.top - bh - M);
+    else if (fit(wr.height - mr.bottom, bh))          // band below the map
+      tvy = Math.max(tvy, mr.bottom + M);
+    else if (fit(wr.width - mr.right, bw)) {          // to the right of the map
+      tvx = Math.max(tvx, mr.right + M);
+      tvy = clamp(tvy, M, wr.height - bh - M);
+    } else if (fit(mr.left, bw)) {                    // to the left of the map
+      tvx = Math.min(tvx, mr.left - bw - M);
+      tvy = clamp(tvy, M, wr.height - bh - M);
+    } else {                                          // map too big — most room wins
+      const rooms = [["t", mr.top], ["b", wr.height - mr.bottom],
+                     ["r", wr.width - mr.right], ["l", mr.left]].sort((a, b) => b[1] - a[1]);
+      const side = rooms[0][0];
+      if (side === "t") tvy = Math.max(M, mr.top - bh - M);
+      else if (side === "b") tvy = Math.min(wr.height - bh - M, mr.bottom + M);
+      else if (side === "r") tvx = Math.max(M, mr.right + M);
+      else tvx = Math.min(wr.width - bw - M, mr.left - bw - M);
+    }
+  }
+  // browser clamps to the valid scroll range (incl. RTL's negative range)
+  wrap.scrollTo({ left: bx - tvx, top: by - tvy, behavior: "smooth" });
+}
+// The map panel's rectangle intersected with the chart viewport (relative to the
+// viewport's top-left), or null when the map isn't shown / doesn't overlap it.
+function mapRectInView(wr) {
+  const panel = document.getElementById("map-panel");
+  if (!panel || panel.classList.contains("collapsed")) return null;
+  const m = panel.getBoundingClientRect();
+  if (!m.width) return null;
+  const top = Math.max(0, m.top - wr.top), bottom = Math.min(wr.height, m.bottom - wr.top);
+  const left = Math.max(0, m.left - wr.left), right = Math.min(wr.width, m.right - wr.left);
+  if (right <= left || bottom <= top) return null;   // no overlap with the viewport
+  return { top, bottom, left, right };
 }
 
 function closeMenu() { searchMenu.hidden = true; searchActive = -1; }
@@ -850,13 +916,25 @@ function buildEvents() {
   einner.className = "einner";
   layer.appendChild(einner);
 
-  // pinned legend for the three event types (stays put, not translated)
+  // pinned legend for the three event types (stays put, not translated).
+  // Each item is a filter toggle: click one to isolate its type, click more to
+  // add them back. Empty selection == all shown (the default). The legend takes
+  // pointer events so clicks land on it instead of falling through to a flag
+  // that has scrolled underneath it.
   const elegend = document.createElement("div");
   elegend.className = "elegend";
-  elegend.innerHTML =
-    `<span class="eitem"><span class="edot world"></span>${t("legendWorld")}</span>` +
-    `<span class="eitem"><span class="edot jewish">${icon("star-of-david")}</span>${t("legendJewish")}</span>` +
-    `<span class="eitem"><span class="edot shift">${icon("arrow-left")}</span>${t("legendShift")}</span>`;
+  const legItems = [
+    { type: "world", dot: `<span class="edot world"></span>`, label: t("legendWorld") },
+    { type: "jewish", dot: `<span class="edot jewish">${icon("star-of-david")}</span>`, label: t("legendJewish") },
+    { type: "shift", dot: `<span class="edot shift">${icon("arrow-left")}</span>`, label: t("legendShift") },
+  ];
+  elegend.innerHTML = legItems.map(({ type, dot, label }) => {
+    const on = !selEventTypes.size || selEventTypes.has(type);
+    return `<button type="button" class="eitem${on ? " on" : " off"}" ` +
+           `data-type="${type}" aria-pressed="${on}">${dot}${label}</button>`;
+  }).join("");
+  elegend.querySelectorAll(".eitem").forEach((el) =>
+    el.addEventListener("click", () => toggleEventType(el.dataset.type)));
   layer.appendChild(elegend);
 
   // resize handle on the rail's inner edge (stays full-height, not translated)
@@ -876,7 +954,7 @@ function buildEvents() {
 
   // de-cluster: push overlapping labels down, keep the true year on the spine
   let lastY = -999;
-  const placed = EVENTS.slice().sort((a, b) => a.y - b.y).map((evt) => {
+  const placed = EVENTS.filter(eventTypeShown).sort((a, b) => a.y - b.y).map((evt) => {
     const trueY = y(evt.y);
     const labelY = Math.max(trueY, lastY + MINGAP);
     lastY = labelY;
@@ -938,6 +1016,17 @@ function buildEvents() {
   });
 }
 
+// Event-type legend filter (multi-select). From the all-shown default the first
+// click isolates that type; further clicks toggle the others in and out. An
+// empty selection means "show all" — so a full or emptied set both reset to it.
+function toggleEventType(type) {
+  if (selEventTypes.has(type)) selEventTypes.delete(type);
+  else selEventTypes.add(type);
+  if (selEventTypes.size === 3) selEventTypes.clear();   // all on == default
+  buildEvents();
+  syncRail();
+}
+
 function buildLegend() {
   const legend = document.getElementById("legend");
   legend.innerHTML = Object.entries(ERAS).map(([key, e]) =>
@@ -984,6 +1073,14 @@ function syncRail() {
 }
 chartWrap.addEventListener("scroll", syncRail, { passive: true });
 window.addEventListener("resize", syncRail);
+
+// The events rail is an absolutely-positioned overlay, not a child of the
+// scroller, so wheeling over it never reaches chartWrap. Forward the vertical
+// delta so scrolling works the same anywhere over the rail.
+document.getElementById("events").addEventListener("wheel", (e) => {
+  chartWrap.scrollTop += e.deltaY;
+  e.preventDefault();
+}, { passive: false });
 
 // ---------- correlation line (fixed across the chart, follows vertical scroll) ----------
 const ehl = document.createElement("div");
