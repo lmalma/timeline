@@ -355,8 +355,13 @@ function buildCols() {
       `<span class="region"><i style="background:${r.color}"></i>${isRTL() ? r.he : r.en}</span>`;
     bar.title = t("barOpen");
     bar.addEventListener("mousemove", (e) => showTip(figureTip(f), e));
-    bar.addEventListener("mouseenter", () => { showBorders(f); showPin(f); });
-    bar.addEventListener("mouseleave", () => { hideTip(); restoreMap(); });
+    bar.addEventListener("mouseenter", () => {
+      showBorders(f); showPin(f);
+      // two full-width lines flush with the bar's top and bottom edges
+      const [t, b] = barSpan(bar);
+      showSpan(t, b, ERAS[f.era].color);
+    });
+    bar.addEventListener("mouseleave", () => { hideTip(); restoreMap(); hideSpan(); });
     bar.addEventListener("click", () => { hideTip(); openDrawer(f.w, enTerm(f), isRTL() ? f.he : f.en); });
 
     // region chip → toggle the geographic highlight (don't open Wikipedia)
@@ -408,6 +413,39 @@ searchBox.parentElement.appendChild(searchMenu);
 let searchMatches = [];
 let searchActive = -1;
 
+// recent searches, newest last — recalled with the up/down arrows when the
+// autocomplete menu isn't open (VS Code style). Persisted across sessions.
+const HIST_MAX = 30;
+let searchHistory = (() => {
+  try { const h = JSON.parse(localStorage.getItem("searchHistory")); return Array.isArray(h) ? h.slice(-HIST_MAX) : []; }
+  catch (_) { return []; }
+})();
+let histPos = 0;        // 0 = live input; N = N entries back from the newest
+let histDraft = "";     // text typed before history recall, restored on the way back
+
+function rememberSearch(term) {
+  term = (term || "").trim();
+  if (!term) return;
+  searchHistory = searchHistory.filter((h) => h !== term);   // dedupe, keep newest
+  searchHistory.push(term);
+  if (searchHistory.length > HIST_MAX) searchHistory = searchHistory.slice(-HIST_MAX);
+  try { localStorage.setItem("searchHistory", JSON.stringify(searchHistory)); } catch (_) {}
+  histPos = 0;
+}
+
+// step through history: dir +1 = older, -1 = newer (back toward the live draft)
+function recallHistory(dir) {
+  if (!searchHistory.length) return;
+  if (histPos === 0 && dir > 0) histDraft = searchBox.value;   // stash live text
+  histPos = Math.max(0, Math.min(searchHistory.length, histPos + dir));
+  searchBox.value = histPos === 0 ? histDraft : searchHistory[searchHistory.length - histPos];
+  const end = searchBox.value.length;
+  searchBox.setSelectionRange(end, end);
+  searchMatches = buildMatches(searchBox.value);   // keep Enter able to jump
+  searchActive = searchMatches.length ? 0 : -1;
+  renderMenu();                                    // open the autocomplete, just like typing
+}
+
 function buildMatches(raw) {
   const q = raw.trim().toLowerCase();
   if (!q) return [];
@@ -456,6 +494,7 @@ function chooseMatch(i) {
     bar.classList.add("pulse");
   }
   searchBox.value = isRTL() ? m.f.he : m.f.en;
+  rememberSearch(searchBox.value);
   closeMenu();
 }
 
@@ -519,16 +558,28 @@ function mapRectInView(wr) {
 function closeMenu() { searchMenu.hidden = true; searchActive = -1; }
 
 searchBox.addEventListener("input", () => {
+  histPos = 0;                       // typing leaves history-recall mode
   if (!searchBox.value.trim()) clearHighlight();
   searchMatches = buildMatches(searchBox.value);
   searchActive = searchMatches.length ? 0 : -1;
   renderMenu();
 });
 searchBox.addEventListener("keydown", (e) => {
-  if (searchMenu.hidden || !searchMatches.length) return;
-  if (e.key === "ArrowDown") { e.preventDefault(); searchActive = (searchActive + 1) % searchMatches.length; renderMenu(); }
-  else if (e.key === "ArrowUp") { e.preventDefault(); searchActive = (searchActive - 1 + searchMatches.length) % searchMatches.length; renderMenu(); }
-  else if (e.key === "Enter") { e.preventDefault(); chooseMatch(searchActive); }
+  // with the autocomplete menu open on freshly typed text, the arrows move
+  // through the matches — but while recalling history (histPos > 0) the arrows
+  // keep stepping through recent searches even though the menu is now open
+  if (histPos === 0 && !searchMenu.hidden && searchMatches.length) {
+    if (e.key === "ArrowDown") { e.preventDefault(); searchActive = (searchActive + 1) % searchMatches.length; renderMenu(); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); searchActive = (searchActive - 1 + searchMatches.length) % searchMatches.length; renderMenu(); }
+    else if (e.key === "Enter") { e.preventDefault(); chooseMatch(searchActive); }
+    else if (e.key === "Escape") { closeMenu(); }
+    return;
+  }
+  // live draft / history recall: the arrows step through recent searches, each
+  // recalled term opening its autocomplete like a fresh search
+  if (e.key === "ArrowUp") { e.preventDefault(); recallHistory(1); }
+  else if (e.key === "ArrowDown") { e.preventDefault(); recallHistory(-1); }
+  else if (e.key === "Enter") { e.preventDefault(); if (searchMatches.length) chooseMatch(searchActive < 0 ? 0 : searchActive); }
   else if (e.key === "Escape") { closeMenu(); }
 });
 // mousedown (before the input's blur) so the pick registers
@@ -623,10 +674,12 @@ function buildMap() {
 let BORDER_YEARS = null;                 // sorted slice years, from borders/index.json
 const borderCache = {};                  // year -> features array (or "loading")
 let wantedSlice = null;                  // slice the cursor currently wants painted
+let manualYear = null;                   // year the user dragged the scrubber to (null = present-day rest)
+let borderSlider = null;                 // the #border-year range input, once wired
 
 fetch("borders/index.json")
   .then((r) => r.json())
-  .then((ys) => { BORDER_YEARS = ys; restBorders(); })  // paint the resting (contemporary) map
+  .then((ys) => { BORDER_YEARS = ys; initBorderSlider(); restBorders(); })  // paint the resting (contemporary) map
   .catch(() => { BORDER_YEARS = []; });  // fail quiet: overlay just stays off
 
 function figureYear(f) {                 // mid-life best represents a sage's era
@@ -745,17 +798,63 @@ function loadAndPaint(slice) {
       if (wantedSlice === slice) clearBorders();              // drop the loading hint
     });
 }
-function showBorders(f) { loadAndPaint(nearestSlice(figureYear(f))); }
-// Resting state: with no sage hovered, the map shows present-day borders (the
-// most recent slice). Hover swaps in the era map; mouseleave returns here.
+function showBorders(f) { const y = figureYear(f); loadAndPaint(nearestSlice(y)); syncSlider(y); }
+// Resting border year (no sage hovered), in priority order: the user's chosen
+// scrubber year if they dragged one; else a pinned sage's era; else present-day
+// (the most recent slice). Hover swaps in the era map; mouseleave returns here.
 function restBorders() {
-  if (BORDER_YEARS && BORDER_YEARS.length) loadAndPaint(BORDER_YEARS[BORDER_YEARS.length - 1]);
+  if (!BORDER_YEARS || !BORDER_YEARS.length) return;
+  const y = manualYear != null ? manualYear
+          : pinnedFig != null ? figureYear(pinnedFig)
+          : BORDER_YEARS[BORDER_YEARS.length - 1];
+  loadAndPaint(nearestSlice(y));
+  syncSlider(y);
 }
 // Repaint the currently-wanted slice in the active UI language (e.g. after a
 // language toggle), so resting labels track the chrome without a fresh hover.
 function repaintBorders() {
   if (wantedSlice !== null && Array.isArray(borderCache[wantedSlice]))
     paintBorders(wantedSlice, borderCache[wantedSlice]);
+  if (borderSlider) updateSliderLabel(+borderSlider.value);
+}
+
+// ---------- border date scrubber ----------
+// A slider under the map sets the political-border year directly; it also tracks
+// the hovered/pinned sage's date automatically (syncSlider, called from
+// show/restBorders). The thumb reads the raw year; the map snaps to the nearest
+// available slice, and the label shows that snapped year so the two stay honest.
+function sliderYearText(y) {
+  if (!isRTL()) return y < 0 ? `${-y} BCE` : `${y} CE`;
+  return y < 0 ? `${-y} לפנה"ס` : `${y} לסה"נ`;
+}
+function updateSliderLabel(year) {
+  const lbl = document.getElementById("border-year-label");
+  if (!lbl) return;
+  const s = nearestSlice(year);
+  lbl.textContent = s == null ? "" : sliderYearText(s);
+}
+// Move the thumb to `year` without re-triggering a paint (programmatic .value
+// doesn't fire 'input'); clamp into the slice range so off-scale dates still land.
+function syncSlider(year) {
+  if (!borderSlider) return;
+  const v = Math.max(+borderSlider.min, Math.min(+borderSlider.max, Math.round(year)));
+  borderSlider.value = v;
+  updateSliderLabel(year);
+}
+function initBorderSlider() {
+  borderSlider = document.getElementById("border-year");
+  if (!borderSlider || !BORDER_YEARS.length) return;
+  borderSlider.min = BORDER_YEARS[0];
+  borderSlider.max = BORDER_YEARS[BORDER_YEARS.length - 1];
+  borderSlider.value = BORDER_YEARS[BORDER_YEARS.length - 1];
+  // Dragging the scrubber sets a manual border year that holds at rest. It only
+  // overrides the *borders* — a pinned sage's location pin stays put, so you can
+  // hold a sage on the map and still scrub the political borders around him.
+  borderSlider.addEventListener("input", () => {
+    manualYear = +borderSlider.value;
+    loadAndPaint(nearestSlice(manualYear));
+    updateSliderLabel(manualYear);
+  });
 }
 function clearBorders() {
   wantedSlice = null;
@@ -874,11 +973,14 @@ function hidePin() {
 // sages; leaving a bar returns to the pinned sage (or the resting map if none).
 let pinnedFig = null;
 function restoreMap() {
-  if (pinnedFig) { showBorders(pinnedFig); showPin(pinnedFig); }
-  else { restBorders(); hidePin(); }
+  // location pin follows the pinned sage; the border year is resolved separately
+  // by restBorders (a dragged scrubber year can override the sage's era).
+  if (pinnedFig) showPin(pinnedFig); else hidePin();
+  restBorders();
 }
 function togglePin(f) {
   pinnedFig = (pinnedFig === f) ? null : f;
+  manualYear = null;          // a fresh pin/unpin re-centres the map on the sage's era
   document.querySelectorAll(".bar.pinned").forEach((b) => b.classList.remove("pinned"));
   document.querySelectorAll(".bar").forEach((b) => {
     const btn = b.querySelector(".bar-pin");
@@ -889,6 +991,7 @@ function togglePin(f) {
     btn.setAttribute("aria-label", btn.title);
   });
   restoreMap();
+  syncPinSpan();      // keep the pinned sage's lines on screen until unpinned
 }
 
 // gutter width is user-resizable (drag handle on the rail's inner edge); persisted.
@@ -952,14 +1055,33 @@ function buildEvents() {
   const flagX = rtl ? EVT_GUTTER - flagInset : flagInset;
   const MINGAP = 23;                  // min vertical spacing between labels
 
-  // de-cluster: push overlapping labels down, keep the true year on the spine
-  let lastY = -999;
-  const placed = EVENTS.filter(eventTypeShown).sort((a, b) => a.y - b.y).map((evt) => {
-    const trueY = y(evt.y);
-    const labelY = Math.max(trueY, lastY + MINGAP);
-    lastY = labelY;
-    return { evt, trueY, labelY };
+  // De-cluster labels, keeping the true year on the spine. Where several events
+  // fall close together, spread the whole group *symmetrically* around its true
+  // positions instead of only shoving each one down: centering lifts the earlier
+  // labels up and lets the later ones drop, so a dense run leaves room for what
+  // follows and the leader lines stay short. (Pool-adjacent-violators — merge
+  // overlapping groups, then center each on its members' mean position.)
+  const items = EVENTS.filter(eventTypeShown).sort((a, b) => a.y - b.y)
+    .map((evt) => ({ evt, trueY: y(evt.y) }));
+  const blocks = [];                  // each: { idxs, sum: Σ trueY, start } at MINGAP spacing
+  items.forEach((it, i) => {
+    blocks.push({ idxs: [i], sum: it.trueY, start: it.trueY });
+    while (blocks.length > 1) {
+      const prev = blocks[blocks.length - 2], cur = blocks[blocks.length - 1];
+      if (cur.start >= prev.start + prev.idxs.length * MINGAP) break;   // no overlap → done
+      const idxs = prev.idxs.concat(cur.idxs), sum = prev.sum + cur.sum;
+      const start = sum / idxs.length - MINGAP * (idxs.length - 1) / 2;  // center on mean
+      blocks.splice(blocks.length - 2, 2, { idxs, sum, start });
+    }
   });
+  const placed = items.map((it) => ({ evt: it.evt, trueY: it.trueY, labelY: it.trueY }));
+  let lastBottom = 0;                 // clamp to the top edge while preserving the gap
+  blocks.forEach((blk) =>
+    blk.idxs.forEach((idx, k) => {
+      const labelY = Math.max(blk.start + k * MINGAP, lastBottom);
+      placed[idx].labelY = labelY;
+      lastBottom = labelY + MINGAP;
+    }));
 
   // spine + dots + leader lines (SVG)
   const NS = "http://www.w3.org/2000/svg";
@@ -1082,25 +1204,66 @@ document.getElementById("events").addEventListener("wheel", (e) => {
   e.preventDefault();
 }, { passive: false });
 
-// ---------- correlation line (fixed across the chart, follows vertical scroll) ----------
-const ehl = document.createElement("div");
-ehl.className = "ehl";
-document.body.appendChild(ehl);
-let hlY = null, hlColor = null;       // hlY is in canvas coords (same as y())
-function positionHL() {
-  if (hlY === null) return;
-  const r = chartWrap.getBoundingClientRect();
-  ehl.style.top = (r.top + hlY - chartWrap.scrollTop) + "px";
-  ehl.style.left = r.left + "px";     // span only the chart, not the sidebar
-  ehl.style.width = r.width + "px";
+// ---------- correlation lines (fixed across the chart, follow vertical scroll) ----------
+// A hovered event gets one dashed line at its year; a hovered sage gets two — at
+// his birth and death years — so his span can be lined up against events and the
+// other sages without scrolling back and forth. A *pinned* sage keeps his own
+// solid pair on screen until unpinned, so a second sage can be compared against
+// it just by hovering (hover pair + pin pair coexist).
+function mkHL(extra) {
+  const el = document.createElement("div");
+  el.className = "ehl" + (extra ? " " + extra : "");
+  document.body.appendChild(el);
+  return el;
 }
+const ehl = mkHL();                       // single line — hovered event
+const fhl = [mkHL(), mkHL()];             // pair — hovered sage's born / died
+const phl = [mkHL("pin"), mkHL("pin")];   // pair — pinned sage's born / died (persistent)
+let hlY = null;                           // event line, canvas coords (same as y())
+let spanY = null;                         // [bornY, diedY] for the hovered sage, or null
+let pinY = null;                          // [bornY, diedY] for the pinned sage, or null
+function placeLine(el, canvasY, r) {
+  el.style.top = (r.top + canvasY - chartWrap.scrollTop) + "px";
+  el.style.left = r.left + "px";          // span only the chart, not the sidebar
+  el.style.width = r.width + "px";
+}
+function placePair(els, ys, r) { placeLine(els[0], ys[0], r); placeLine(els[1], ys[1], r); }
+function positionHL() {
+  if (hlY === null && !spanY && !pinY) return;
+  const r = chartWrap.getBoundingClientRect();
+  if (hlY !== null) placeLine(ehl, hlY, r);
+  if (spanY) placePair(fhl, spanY, r);
+  if (pinY) placePair(phl, pinY, r);
+}
+function paintPair(els, color) { els.forEach((el) => { el.style.borderTopColor = color; el.classList.add("show"); }); }
 function showHL(canvasY, color) {
-  hlY = canvasY; hlColor = color;
+  hlY = canvasY;
   ehl.style.borderTopColor = color;
   positionHL();
   ehl.classList.add("show");
 }
 function hideHL() { hlY = null; ehl.classList.remove("show"); }
+function showSpan(y1, y2, color) { spanY = [y1, y2]; paintPair(fhl, color); positionHL(); }
+function hideSpan() { spanY = null; fhl.forEach((el) => el.classList.remove("show")); }
+function showPinSpan(y1, y2, color) { pinY = [y1, y2]; paintPair(phl, color); positionHL(); }
+function hidePinSpan() { pinY = null; phl.forEach((el) => el.classList.remove("show")); }
+
+// A bar's [top, bottom] in scroll-content coords. Measured from the live rect,
+// not style.top: the canvas padding offsets the field, so style.top sits ~14px
+// above the bar's true position.
+function barSpan(bar) {
+  const wr = chartWrap.getBoundingClientRect();
+  const br = bar.getBoundingClientRect();
+  const top = br.top - wr.top + chartWrap.scrollTop;
+  return [top, top + br.height];
+}
+// Reflect the current pinned sage onto the persistent pair (or clear it).
+function syncPinSpan() {
+  const bar = pinnedFig && document.querySelector(`.bar[data-fig="${pinnedFig._idx}"]`);
+  if (!bar) { hidePinSpan(); return; }
+  const [t, b] = barSpan(bar);
+  showPinSpan(t, b, ERAS[pinnedFig.era].color);
+}
 
 // ---------- resizable events sidebar ----------
 function startGutterResize(e) {
@@ -1108,7 +1271,7 @@ function startGutterResize(e) {
   const layer = document.getElementById("events");
   layer.classList.add("resizing");
   document.body.classList.add("col-resizing");
-  hideHL(); hideTip();
+  hideHL(); hideSpan(); hideTip();
   const rect = layer.getBoundingClientRect();
   let raf = 0;
   const onMove = (ev) => {
